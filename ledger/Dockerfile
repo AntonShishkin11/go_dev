@@ -13,4 +13,5 @@ RUN apk add --no-cache ca-certificates && \
 WORKDIR /app
 COPY --from=builder /out/ledger /usr/local/bin/ledger
 USER app
+EXPOSE 50051
 ENTRYPOINT ["/usr/local/bin/ledger"]

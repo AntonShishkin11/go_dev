@@ -1,5 +1,7 @@
 # Ledger — ДЗ 7
 
+**Актуальный запуск в ДЗ 12 описан в конце этого файла и в корневом README.** Ранние инструкции описывают предыдущие этапы.
+
 Ledger хранит бюджеты и транзакции в PostgreSQL, а агрегированные отчёты — в Redis с TTL 30 секунд. Для локальных unit-тестов сохранено отдельное хранилище в памяти.
 
 ## Подготовка PostgreSQL и Redis (Windows CMD)
@@ -142,3 +144,9 @@ docker image ls cashapp-ledger
 ```
 
 Ledger пока не запускается отдельным контейнером в Compose: Gateway импортирует его как Go-библиотеку. Самостоятельный бинарник Ledger выводит количество бюджетов и расходов после подключения к PostgreSQL и Redis. Для запуска инфраструктуры и применения миграций см. ДЗ 11 в корневом README. Сервис PostgreSQL теперь называется db, прежний volume postgres_data и порт 55432 сохранены.
+
+## ДЗ 12: gRPC-сервер
+
+Ledger теперь отдельный демон, слушающий 0.0.0.0:50051 (LEDGER_PORT). gRPC-слой internal/grpcapi преобразует сообщения в доменные структуры и вызывает Service. Store, бизнес-правила, Redis cache и конкурентный импорт сохранены. Ошибки переводятся в InvalidArgument, FailedPrecondition, DeadlineExceeded/Canceled или Internal. Стандартный Health/Check используется Gateway и Docker healthcheck. При SIGTERM Ledger завершает RPC и закрывает PostgreSQL/Redis.
+
+Сгенерированный пакет расположен в ledger/ledger/v1. Миграции Goose выполняются до запуска. В Compose Ledger получает DATABASE_URL и REDIS_ADDR для Docker-сети. Полный порядок запуска, конфигурация и make proto описаны в корневом README. Сборка из корня: docker build -t cashapp-ledger:local -f ledger/Dockerfile ./ledger .

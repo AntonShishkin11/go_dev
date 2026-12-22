@@ -2,6 +2,8 @@
 
 Домашние задания по дисциплине «Разработка на Go».
 
+**Актуальная архитектура и запуск — в разделе [ДЗ 12](#домашнее-задание-12-grpc-и-инфраструктура).** Предыдущие разделы отражают последовательные этапы, поэтому команды запуска Gateway из ДЗ 1–11 относятся к прежней архитектуре.
+
 ## Домашнее задание 1. Введение в Go
 
 Программа выводит имя пользователя из переменной окружения, аргументы командной строки и версию Go.
@@ -503,3 +505,123 @@ docker compose stop
 ```
 
 Повторный запуск после остановки: `docker compose up -d --wait db redis`, затем при актуальной схеме `docker compose up -d --wait gateway`. Удалить контейнеры и сеть, оставив данные PostgreSQL: `docker compose down`.
+
+## Домашнее задание 12. gRPC и инфраструктура
+
+Gateway и Ledger работают как отдельные процессы. Gateway принимает HTTP на :8080 и передаёт все операции в Ledger через gRPC; Ledger выполняет существующую бизнес-логику и единственный обращается к PostgreSQL и Redis. Домен, сервис, транзакционная блокировка бюджета, конкурентный отчёт и worker pool остаются без изменений.
+
+```text
+HTTP client -> Gateway :8080 -> gRPC Ledger :50051 -> PostgreSQL
+                                             |
+                                             +----> Redis
+```
+
+Контракт `proto/ledger/v1/ledger.proto` содержит шесть RPC: AddTransaction, ListTransactions, SetBudget, ListBudgets, GetReportSummary, ImportTransactions. Отчёт сохраняет поля from, to, total и categories (а не только map); bulk включает индексы ошибок. Сгенерированные пакеты расположены в ledger/ledger/v1 и gateway/ledger/v1; по сети они используют одинаковый protobuf-контракт. Gateway использует только доменные типы как DTO для совместимости с предыдущими тестами, но не вызывает бизнес-сервис и не открывает БД или Redis.
+
+Ошибки: InvalidArgument -> 400, FailedPrecondition/Aborted -> 409, DeadlineExceeded/Canceled -> 504, остальные -> 500. Успешные HTTP-контракты не изменились. Частичный bulk возвращает 200; при отмене уже сохранённые записи не откатываются.
+
+### Конфигурация
+
+Скопируйте .env.example в .env (он игнорируется Git). Compose читает его автоматически. Указанные значения предназначены для локальной учебной среды.
+
+| Переменная | Значение по умолчанию | Назначение |
+| --- | --- | --- |
+| DATABASE_URL | postgres://postgres:postgres@localhost:55432/cashapp?sslmode=disable | Goose с хоста |
+| LEDGER_DATABASE_URL | postgres://postgres:postgres@db:5432/cashapp?sslmode=disable | DSN для Ledger внутри Compose |
+| POSTGRES_USER / POSTGRES_PASSWORD / POSTGRES_DB | postgres / postgres / cashapp | PostgreSQL |
+| DB_HOST_PORT | 55432 | Порт БД на хосте |
+| LEDGER_REDIS_ADDR | redis:6379 | Redis внутри Compose |
+| REDIS_HOST_PORT / REDIS_DB / REDIS_PASSWORD | 6379 / 0 / пусто | Redis |
+| LEDGER_PORT | 50051 | Порт gRPC Ledger |
+| LEDGER_ADDR | ledger:50051 | Адрес Ledger у Gateway |
+| GATEWAY_PORT / GATEWAY_HOST_PORT | 8080 / 8080 | Внутренний и внешний HTTP-порты |
+| GATEWAY_BIND | 127.0.0.1 | Интерфейс публикации HTTP |
+| REQUEST_TIMEOUT | 2s | Таймаут каждого HTTP-запроса, передаётся по gRPC |
+| REPORT_TEST_DELAY | 0s | Дополнительная задержка только для проверки таймаута отчёта |
+
+Ledger в контейнере получает DATABASE_URL и REDIS_ADDR из LEDGER_DATABASE_URL и LEDGER_REDIS_ADDR, чтобы хостовые localhost-адреса случайно не использовались внутри сети Docker. При изменении портов или учётных данных согласуйте DSN и адреса. PostgreSQL-том сохранён из ДЗ 11; смена переменных POSTGRES_* сама по себе не меняет параметры существующей базы.
+
+### Запуск с Makefile (Linux / POSIX shell)
+
+Для make migrate-up нужен установленный Goose; для make build/test — Go 1.24+. Генерировать protobuf при каждом запуске не нужно, файлы уже в Git.
+
+```bash
+cp .env.example .env
+make migrate-up
+make compose-up
+make logs
+```
+
+make migrate-up запускает БД, ждёт healthcheck и применяет миграции. make compose-up также зависит от migrate-up, поэтому после подготовки .env можно сразу выполнить make compose-up. make compose-down останавливает стенд без удаления volume. Дополнительные цели: make build (два бинарника в bin/), make test, make proto, make migrate-down (откат последней миграции).
+
+### Запуск в Windows CMD без Makefile
+
+Из корня репозитория. При переходе с предыдущей версии остановите старые контейнеры, не удаляя данные:
+
+```cmd
+docker compose down
+copy .env.example .env
+docker compose up -d --wait db redis
+set "DATABASE_URL=postgres://postgres:postgres@localhost:55432/cashapp?sslmode=disable"
+"%USERPROFILE%\go\bin\goose.exe" -dir ledger/migrations postgres "%DATABASE_URL%" up
+docker compose up -d --build --wait ledger
+docker compose up -d --build --wait gateway
+docker compose ps
+docker compose logs ledger gateway
+```
+
+Goose должен выполнить миграции до старта Ledger. Ожидаемые логи: Ledger gRPC service listening on :50051 и Connected to Ledger at ledger:50051. Все четыре сервиса (включая Redis) становятся healthy.
+
+Проверка:
+
+```cmd
+curl.exe -i http://localhost:8080/ping
+curl.exe -i http://localhost:8080/ready
+curl.exe -i -X POST http://localhost:8080/api/budgets -H "Content-Type: application/json" -d "{\"category\":\"GrpcDemo12\",\"limit\":1000}"
+curl.exe -i http://localhost:8080/api/budgets
+curl.exe -i -X POST http://localhost:8080/api/transactions -H "Content-Type: application/json" -d "{\"amount\":700,\"category\":\"GrpcDemo12\",\"date\":\"2026-12-22\"}"
+curl.exe -i -X POST http://localhost:8080/api/transactions -H "Content-Type: application/json" -d "{\"amount\":400,\"category\":\"GrpcDemo12\"}"
+curl.exe -i -X POST http://localhost:8080/api/transactions -H "Content-Type: application/json" -d "{\"amount\":-10,\"category\":\"GrpcDemo12\"}"
+curl.exe -i http://localhost:8080/api/transactions
+curl.exe -i "http://localhost:8080/api/reports/summary?from=2026-12-01&to=2026-12-31"
+curl.exe -i -X POST "http://localhost:8080/api/transactions/bulk?workers=4" -H "Content-Type: application/json" -d "[{\"amount\":100,\"category\":\"GrpcDemo12\",\"date\":\"2026-12-22\"},{\"amount\":-1,\"category\":\"GrpcDemo12\"},{\"amount\":2000,\"category\":\"GrpcDemo12\"}]"
+docker compose logs ledger
+```
+
+При первом прогоне для новой категории ожидаются 201 на валидных одиночных POST, 409 при превышении бюджета, 400 при невалидной транзакции, 200 для чтения и отчёта, 200 с accepted=1/rejected=2 для bulk. В логах Ledger видны имена RPC.
+
+### Readiness, таймауты и завершение
+
+/ping остаётся liveness-проверкой с ответом "pong". /ready проверяет стандартный gRPC Health.Check Ledger (200 с {"status":"ready"}, 503 если Ledger недоступен при работающем Gateway; при общем таймауте действует прежний 504). Ledger проверяет схему базы и соединения при старте и выставляет SERVING только после успешной инициализации; внутренний healthcheck запускает ledger healthcheck. Gateway зависит от готового Ledger. При SIGINT/SIGTERM HTTP-сервер вызывает Shutdown, Ledger выставляет NOT_SERVING, вызывает GracefulStop и при необходимости Stop после 5 секунд. Соединения закрываются.
+
+Для воспроизведения 504 в Windows CMD при запущенном db и redis задайте задержку прямо в Ledger и короткий таймаут Gateway:
+
+```cmd
+set "REPORT_TEST_DELAY=2s"
+set "REQUEST_TIMEOUT=600ms"
+docker compose up -d --force-recreate --no-deps --wait ledger
+docker compose up -d --force-recreate --no-deps --wait gateway
+curl.exe -i "http://localhost:8080/api/reports/summary?from=2026-12-01&to=2026-12-31"
+docker compose logs ledger gateway
+set "REPORT_TEST_DELAY="
+set "REQUEST_TIMEOUT="
+docker compose up -d --force-recreate --no-deps --wait ledger
+docker compose up -d --force-recreate --no-deps --wait gateway
+```
+
+В периоде нужна хотя бы одна транзакция. При тестовой задержке отчёт обходит Redis. Ожидается 504, прекращение heartbeat и отмена RPC. Для демонстрации graceful shutdown выполните docker compose stop gateway ledger, затем снова docker compose up -d --wait ledger gateway.
+
+### Генерация protobuf и тестирование
+
+Установите protoc с well-known types и совместимые версии плагинов (версии закреплены для воспроизводимости):
+
+```bash
+go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.5
+go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1
+export PATH="$(go env GOPATH)/bin:$PATH"
+make proto
+make test
+make build
+```
+
+В Makefile для Gateway указан override go_package, поскольку оба модуля имеют свой локальный пакет. Сгенерированные файлы не редактируются вручную. В тестах Ledger реальный gRPC-сервер с in-memory репозиторием проверяется через bufconn; Gateway проверяет HTTP -> gRPC и статусы 400, 409, 504, 500. Старые тесты бизнес-логики и HTTP остаются. В production Gateway не импортирует приложение Ledger; общие структуры и тестовые фабрики по-прежнему используют локальный replace, поэтому контекст сборки Gateway — корень репозитория.

@@ -11,19 +11,39 @@ import (
 	"time"
 
 	ledger "github.com/AntonShishkin11/go_dev/ledger/domain"
-	"github.com/AntonShishkin11/go_dev/ledger/service"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+// LedgerClient описывает операции, необходимые HTTP-слою.
+type LedgerClient interface {
+	AddTransaction(context.Context, ledger.Transaction) (ledger.Transaction, error)
+	ImportTransactions(context.Context, []ledger.Transaction, int) (ledger.BulkImportSummary, error)
+	ListTransactions(context.Context) ([]ledger.Transaction, error)
+	SetBudget(context.Context, ledger.Budget) error
+	ListBudgets(context.Context) ([]ledger.Budget, error)
+	GetReportSummary(context.Context, string, string) (ledger.ReportSummary, error)
+}
+
+const (
+	defaultBulkWorkers = 4
+	maxBulkWorkers     = 32
 )
 
 type handler struct {
-	service service.Service
+	service LedgerClient
+	ready   func(context.Context) error
 }
 
-func NewHandler(svc service.Service) http.Handler {
+func NewHandler(svc LedgerClient) http.Handler {
 	return NewHandlerWithTimeout(svc, DefaultRequestTimeout)
 }
 
-func NewHandlerWithTimeout(svc service.Service, timeout time.Duration) http.Handler {
+func NewHandlerWithTimeout(svc LedgerClient, timeout time.Duration, readiness ...func(context.Context) error) http.Handler {
 	h := &handler{service: svc}
+	if len(readiness) > 0 {
+		h.ready = readiness[0]
+	}
 	return loggingMiddleware(timeoutMiddleware(http.HandlerFunc(h.route), timeout))
 }
 
@@ -36,6 +56,19 @@ func (h *handler) route(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, "pong")
+	case "/ready":
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", "GET")
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+		defer cancel()
+		if h.ready != nil && h.ready(ctx) != nil {
+			writeError(w, http.StatusServiceUnavailable, "ledger unavailable")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	case "/api/transactions/bulk":
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", "POST")
@@ -94,15 +127,15 @@ func (h *handler) createTransaction(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) importTransactions(w http.ResponseWriter, r *http.Request) {
-	workers := service.DefaultBulkWorkers
+	workers := defaultBulkWorkers
 	if values, exists := r.URL.Query()["workers"]; exists {
 		if len(values) != 1 {
 			writeError(w, http.StatusBadRequest, "workers must be specified once")
 			return
 		}
 		n, err := strconv.Atoi(values[0])
-		if err != nil || n < 1 || n > service.MaxBulkWorkers {
-			writeError(w, http.StatusBadRequest, "workers must be between 1 and "+strconv.Itoa(service.MaxBulkWorkers))
+		if err != nil || n < 1 || n > maxBulkWorkers {
+			writeError(w, http.StatusBadRequest, "workers must be between 1 and "+strconv.Itoa(maxBulkWorkers))
 			return
 		}
 		workers = n
@@ -187,6 +220,21 @@ func (h *handler) reportSummary(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeServiceError(w http.ResponseWriter, err error) {
+	if rpc, ok := status.FromError(err); ok {
+		switch rpc.Code() {
+		case codes.InvalidArgument:
+			writeError(w, http.StatusBadRequest, rpc.Message())
+		case codes.FailedPrecondition, codes.Aborted:
+			writeError(w, http.StatusConflict, "budget exceeded")
+		case codes.DeadlineExceeded, codes.Canceled:
+			writeError(w, http.StatusGatewayTimeout, "request timeout")
+		default:
+			log.Println("Ledger RPC error:", err)
+			writeError(w, http.StatusInternalServerError, "internal server error")
+		}
+		return
+	}
+	// Сохраняем обработку доменных ошибок для тестовых адаптеров в памяти.
 	var invalid *ledger.ValidationError
 	switch {
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):

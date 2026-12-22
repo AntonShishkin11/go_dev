@@ -1,5 +1,7 @@
 # Gateway — ДЗ 7
 
+**Актуальный запуск в ДЗ 12 описан в конце этого файла и в корневом README.** Ранние инструкции описывают предыдущие этапы.
+
 Gateway использует импортируемую бизнес-логику Ledger из `ledger/core`. Существующие HTTP-контракты сохраняются. Добавлен GET /api/reports/summary?from=YYYY-MM-DD&to=YYYY-MM-DD.
 
 ## Подготовка PostgreSQL и Redis (Windows CMD)
@@ -187,3 +189,9 @@ curl.exe -i http://localhost:8080/ping
 ```
 
 Внутри сети Gateway обращается к db:5432 и redis:6379; с хоста API доступен на localhost:8080. Для проверки отдельного контейнера docker run и остальных API-ручек см. ДЗ 11 в корневом README. Остановка: docker compose stop.
+
+## ДЗ 12: HTTP -> gRPC
+
+Gateway не подключается к PostgreSQL или Redis. При запуске он открывает gRPC-клиент по LEDGER_ADDR (локально localhost:50051, в Compose ledger:50051), проверяет готовность Ledger и принимает HTTP на GATEWAY_PORT (8080). Контекст HTTP-запроса передаётся каждому RPC, ошибки переводятся в прежний JSON и статусы. GET /ready использует gRPC health, GET /ping — liveness. При SIGTERM выполняется graceful shutdown.
+
+Актуальный запуск, переменные и проверка API описаны в корневом README, раздел ДЗ 12. Сгенерированный пакет находится в gateway/ledger/v1. Для сборки Gateway из корня: docker build -t cashapp-gateway:local -f gateway/Dockerfile .

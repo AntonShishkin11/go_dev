@@ -1,2 +1,6 @@
 cover.out
 cover.html
+.env
+.env.*
+!.env.example
+bin/
