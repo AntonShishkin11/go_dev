@@ -131,3 +131,40 @@ go run .
 ```
 
 Формат успешного отчёта не изменён: from, to, total и массив categories. Тесты запускаются командой `go test ./...`.
+
+## ДЗ 10: пакетный импорт транзакций
+
+`POST /api/transactions/bulk?workers=4` принимает массив объектов с полями amount, category, description, date. workers — число воркеров от 1 до 32 (по умолчанию 4).
+
+```cmd
+curl.exe -i -X POST http://localhost:8080/api/budgets -H "Content-Type: application/json" -d "{\"category\":\"BulkDemo10\",\"limit\":1000}"
+
+curl.exe -i -X POST "http://localhost:8080/api/transactions/bulk?workers=4" -H "Content-Type: application/json" -d "[{\"amount\":700,\"category\":\"BulkDemo10\",\"description\":\"Lunch\",\"date\":\"2026-12-22\"},{\"amount\":-10,\"category\":\"BulkDemo10\"},{\"amount\":1200,\"category\":\"BulkDemo10\"},{\"amount\":100,\"category\":\"BulkOther10\",\"date\":\"2026-12-22\"}]"
+```
+
+Пример ответа при первом запуске с чистой категорией BulkDemo10 (200 OK):
+
+```json
+{
+  "accepted": 2,
+  "rejected": 2,
+  "errors": [
+    {"index": 1, "error": "transaction amount must be positive and finite"},
+    {"index": 2, "error": "budget exceeded"}
+  ]
+}
+```
+
+Проверить сохранённые транзакции:
+
+```cmd
+curl.exe -i http://localhost:8080/api/transactions
+```
+
+Завершённый импорт возвращает 200 даже при отдельных отказах; некорректные JSON или workers — 400. Индексы ошибок начинаются с нуля. При отмене — 504 с JSON {"error":"request timeout"}. Записанные перед отменой транзакции не откатываются.
+
+```cmd
+go test -race ./...
+```
+
+При недоступности C-компилятора см. инструкцию запуска через Docker в корневом README.

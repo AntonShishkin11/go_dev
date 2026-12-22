@@ -35,3 +35,14 @@ type ReportSummary struct {
 	Total      float64         `json:"total"`
 	Categories []CategoryTotal `json:"categories"`
 }
+
+type BulkImportError struct {
+	Index int    `json:"index"`
+	Error string `json:"error"`
+}
+
+type BulkImportSummary struct {
+	Accepted int64             `json:"accepted"`
+	Rejected int64             `json:"rejected"`
+	Errors   []BulkImportError `json:"errors"`
+}

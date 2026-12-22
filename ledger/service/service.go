@@ -10,6 +10,7 @@ import (
 
 type Service interface {
 	AddTransaction(context.Context, domain.Transaction) (domain.Transaction, error)
+	ImportTransactions(context.Context, []domain.Transaction, int) (domain.BulkImportSummary, error)
 	ListTransactions(context.Context) ([]domain.Transaction, error)
 	SetBudget(context.Context, domain.Budget) error
 	ListBudgets(context.Context) ([]domain.Budget, error)

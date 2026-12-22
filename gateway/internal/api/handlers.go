@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strconv"
 	"time"
 
 	ledger "github.com/AntonShishkin11/go_dev/ledger/domain"
@@ -35,6 +36,13 @@ func (h *handler) route(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, "pong")
+	case "/api/transactions/bulk":
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", "POST")
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		h.importTransactions(w, r)
 	case "/api/transactions":
 		switch r.Method {
 		case http.MethodGet:
@@ -83,6 +91,44 @@ func (h *handler) createTransaction(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusCreated, transactionResponse(created))
+}
+
+func (h *handler) importTransactions(w http.ResponseWriter, r *http.Request) {
+	workers := service.DefaultBulkWorkers
+	if values, exists := r.URL.Query()["workers"]; exists {
+		if len(values) != 1 {
+			writeError(w, http.StatusBadRequest, "workers must be specified once")
+			return
+		}
+		n, err := strconv.Atoi(values[0])
+		if err != nil || n < 1 || n > service.MaxBulkWorkers {
+			writeError(w, http.StatusBadRequest, "workers must be between 1 and "+strconv.Itoa(service.MaxBulkWorkers))
+			return
+		}
+		workers = n
+	}
+
+	var requests []CreateTransactionRequest
+	if err := readJSON(r, &requests); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	if requests == nil {
+		writeError(w, http.StatusBadRequest, "expected a JSON array")
+		return
+	}
+
+	transactions := make([]ledger.Transaction, 0, len(requests))
+	for _, request := range requests {
+		transactions = append(transactions, request.toDomain())
+	}
+	summary, err := h.service.ImportTransactions(r.Context(), transactions, workers)
+	if err != nil {
+		log.Printf("Bulk import interrupted: accepted=%d rejected=%d: %v", summary.Accepted, summary.Rejected, err)
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, summary)
 }
 
 func (h *handler) listTransactions(w http.ResponseWriter, r *http.Request) {
@@ -164,7 +210,7 @@ func readJSON(r *http.Request, target any) error {
 
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF {
-		return errors.New("expected exactly one JSON object")
+		return errors.New("expected exactly one JSON value")
 	}
 	return nil
 }
