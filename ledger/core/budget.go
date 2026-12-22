@@ -1,4 +1,4 @@
-package main
+package ledger
 
 import (
 	"encoding/json"
@@ -7,22 +7,7 @@ import (
 	"io"
 )
 
-type Budget struct {
-	Category string  `json:"category"`
-	Limit    float64 `json:"limit"`
-}
-
-var budgets = map[string]Budget{}
-
-func SetBudget(b Budget) error {
-	if err := b.Validate(); err != nil {
-		return err
-	}
-	budgets[b.Category] = b
-	return nil
-}
-
-func LoadBudgets(r io.Reader) error {
+func (s *Store) LoadBudgets(r io.Reader) error {
 	data, err := io.ReadAll(r)
 	if err != nil {
 		return fmt.Errorf("cannot read budgets: %w", err)
@@ -44,7 +29,7 @@ func LoadBudgets(r io.Reader) error {
 	}
 
 	for _, b := range loaded {
-		if err := SetBudget(b); err != nil {
+		if err := s.SetBudget(b); err != nil {
 			return err
 		}
 	}

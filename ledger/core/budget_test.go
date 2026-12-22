@@ -1,4 +1,4 @@
-package main
+package ledger
 
 import (
 	"errors"
@@ -8,61 +8,62 @@ import (
 )
 
 func TestLoadBudgets(t *testing.T) {
-	budgets = map[string]Budget{}
+	store := NewStore()
 
 	data := `[{"category":"Food","limit":5000},{"category":"Transport","limit":2000}]`
-	if err := LoadBudgets(strings.NewReader(data)); err != nil {
+	if err := store.LoadBudgets(strings.NewReader(data)); err != nil {
 		t.Fatal(err)
 	}
 
-	if len(budgets) != 2 || budgets["Food"].Limit != 5000 || budgets["Transport"].Limit != 2000 {
+	if len(store.budgets) != 2 || store.budgets["Food"].Limit != 5000 || store.budgets["Transport"].Limit != 2000 {
 		t.Fatal("budgets were not loaded correctly")
 	}
 
 	update := `[{"category":"Food","limit":6000}]`
-	if err := LoadBudgets(strings.NewReader(update)); err != nil {
+	if err := store.LoadBudgets(strings.NewReader(update)); err != nil {
 		t.Fatal(err)
 	}
-	if budgets["Food"].Limit != 6000 {
+	if store.budgets["Food"].Limit != 6000 {
 		t.Error("existing budget was not updated")
 	}
 }
 
 func TestLoadBudgetsInvalidJSON(t *testing.T) {
-	budgets = map[string]Budget{}
-	if err := SetBudget(Budget{Category: "Food", Limit: 5000}); err != nil {
+	store := NewStore()
+	if err := store.SetBudget(Budget{Category: "Food", Limit: 5000}); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := LoadBudgets(strings.NewReader(`[{"category": "Food", "limit": }`)); err == nil {
+	if err := store.LoadBudgets(strings.NewReader(`[{"category": "Food", "limit": }`)); err == nil {
 		t.Fatal("expected an error for invalid JSON")
 	}
-	if budgets["Food"].Limit != 5000 || len(budgets) != 1 {
+	if store.budgets["Food"].Limit != 5000 || len(store.budgets) != 1 {
 		t.Fatal("invalid JSON must not change existing budgets")
 	}
-	if err := LoadBudgets(strings.NewReader("null")); err == nil {
+	if err := store.LoadBudgets(strings.NewReader("null")); err == nil {
 		t.Fatal("expected an error for JSON null")
 	}
 }
 
 func TestLoadBudgetsReadError(t *testing.T) {
+	store := NewStore()
 	readErr := errors.New("read error")
-	if err := LoadBudgets(iotest.ErrReader(readErr)); !errors.Is(err, readErr) {
+	if err := store.LoadBudgets(iotest.ErrReader(readErr)); !errors.Is(err, readErr) {
 		t.Fatalf("expected wrapped read error, got %v", err)
 	}
 }
 
 func TestLoadBudgetsInvalidData(t *testing.T) {
-	budgets = map[string]Budget{}
-	if err := SetBudget(Budget{Category: "Food", Limit: 5000}); err != nil {
+	store := NewStore()
+	if err := store.SetBudget(Budget{Category: "Food", Limit: 5000}); err != nil {
 		t.Fatal(err)
 	}
 
 	data := `[{"category":"Food","limit":6000},{"category":"Transport","limit":0}]`
-	if err := LoadBudgets(strings.NewReader(data)); err == nil {
+	if err := store.LoadBudgets(strings.NewReader(data)); err == nil {
 		t.Fatal("expected an error for an invalid budget")
 	}
-	if len(budgets) != 1 || budgets["Food"].Limit != 5000 {
+	if len(store.budgets) != 1 || store.budgets["Food"].Limit != 5000 {
 		t.Fatal("invalid budget list must not change storage")
 	}
 }

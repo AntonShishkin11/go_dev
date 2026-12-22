@@ -1,21 +1,16 @@
 package main
 
 import (
-	"fmt"
 	"log"
 	"net/http"
+
+	"github.com/AntonShishkin11/go_dev/gateway/internal/api"
+	ledger "github.com/AntonShishkin11/go_dev/ledger/core"
 )
 
-func pingHandler(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
-	fmt.Fprint(w, "pong")
-}
-
 func main() {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /ping", pingHandler)
+	handler := api.NewHandler(ledger.NewStore())
 
 	log.Println("Gateway service started on port 8080")
-	log.Fatal(http.ListenAndServe(":8080", mux))
+	log.Fatal(http.ListenAndServe(":8080", handler))
 }
