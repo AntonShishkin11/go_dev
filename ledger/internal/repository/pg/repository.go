@@ -101,26 +101,34 @@ func (r *Expenses) SumByCategory(ctx context.Context, category string) (int64, e
 	return cents, err
 }
 
-func (r *Expenses) GroupByCategory(ctx context.Context, from, to string) ([]domain.CategoryTotal, error) {
+func (r *Expenses) ListCategories(ctx context.Context, from, to string) ([]string, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT category, SUM(amount)
-		FROM expenses
+		SELECT DISTINCT category FROM expenses
 		WHERE date BETWEEN $1::text::date AND $2::text::date
-		GROUP BY category ORDER BY category`, from, to)
+		ORDER BY category`, from, to)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	result := []domain.CategoryTotal{}
+	result := []string{}
 	for rows.Next() {
-		var item domain.CategoryTotal
-		if err := rows.Scan(&item.Category, &item.Amount); err != nil {
+		var category string
+		if err := rows.Scan(&category); err != nil {
 			return nil, err
 		}
-		result = append(result, item)
+		result = append(result, category)
 	}
 	return result, rows.Err()
+}
+
+func (r *Expenses) SumByCategoryForPeriod(ctx context.Context, category, from, to string) (int64, error) {
+	var cents int64
+	err := r.db.QueryRowContext(ctx, `
+		SELECT (COALESCE(SUM(amount), 0) * 100)::bigint FROM expenses
+		WHERE category=$1 AND date BETWEEN $2::text::date AND $3::text::date`,
+		category, from, to).Scan(&cents)
+	return cents, err
 }
 
 func (r *Transactions) WithinCategory(ctx context.Context, category string, fn func(domain.BudgetRepository, domain.ExpenseRepository) error) error {

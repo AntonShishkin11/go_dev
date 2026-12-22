@@ -15,7 +15,8 @@ type ExpenseRepository interface {
 	InsertExpense(ctx context.Context, tx Transaction) (Transaction, error)
 	ListTransactions(ctx context.Context) ([]Transaction, error)
 	SumByCategory(ctx context.Context, category string) (int64, error)
-	GroupByCategory(ctx context.Context, from, to string) ([]CategoryTotal, error)
+	ListCategories(ctx context.Context, from, to string) ([]string, error)
+	SumByCategoryForPeriod(ctx context.Context, category, from, to string) (int64, error)
 }
 
 // CategoryTransaction выполняет операции одной категории атомарно.

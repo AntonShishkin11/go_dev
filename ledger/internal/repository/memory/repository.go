@@ -32,6 +32,9 @@ func (r *Repository) Reset() {
 func (r *Repository) UpsertBudget(ctx context.Context, b domain.Budget) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	r.budgets[b.Category] = b
 	return nil
 }
@@ -39,6 +42,9 @@ func (r *Repository) UpsertBudget(ctx context.Context, b domain.Budget) error {
 func (r *Repository) GetBudget(ctx context.Context, category string) (domain.Budget, bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return domain.Budget{}, false, err
+	}
 	b, ok := r.budgets[category]
 	return b, ok, nil
 }
@@ -46,6 +52,9 @@ func (r *Repository) GetBudget(ctx context.Context, category string) (domain.Bud
 func (r *Repository) ListBudgets(ctx context.Context) ([]domain.Budget, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	result := make([]domain.Budget, 0, len(r.budgets))
 	for _, b := range r.budgets {
 		result = append(result, b)
@@ -57,6 +66,9 @@ func (r *Repository) ListBudgets(ctx context.Context) ([]domain.Budget, error) {
 func (r *Repository) InsertExpense(ctx context.Context, tx domain.Transaction) (domain.Transaction, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return domain.Transaction{}, err
+	}
 	tx.ID = len(r.expenses) + 1
 	r.expenses = append(r.expenses, tx)
 	return tx, nil
@@ -65,6 +77,9 @@ func (r *Repository) InsertExpense(ctx context.Context, tx domain.Transaction) (
 func (r *Repository) ListTransactions(ctx context.Context) ([]domain.Transaction, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	result := append([]domain.Transaction{}, r.expenses...)
 	sort.Slice(result, func(i, j int) bool {
 		if result[i].Date == result[j].Date {
@@ -78,8 +93,14 @@ func (r *Repository) ListTransactions(ctx context.Context) ([]domain.Transaction
 func (r *Repository) SumByCategory(ctx context.Context, category string) (int64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	var cents int64
 	for _, tx := range r.expenses {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
 		if tx.Category == category {
 			cents += int64(math.Round(tx.Amount * 100))
 		}
@@ -87,25 +108,46 @@ func (r *Repository) SumByCategory(ctx context.Context, category string) (int64,
 	return cents, nil
 }
 
-func (r *Repository) GroupByCategory(ctx context.Context, from, to string) ([]domain.CategoryTotal, error) {
+func (r *Repository) ListCategories(ctx context.Context, from, to string) ([]string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	totals := map[string]int64{}
+	seen := map[string]bool{}
 	for _, tx := range r.expenses {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if tx.Date >= from && tx.Date <= to {
-			totals[tx.Category] += int64(math.Round(tx.Amount * 100))
+			seen[tx.Category] = true
 		}
 	}
-	result := make([]domain.CategoryTotal, 0, len(totals))
-	for category, cents := range totals {
-		result = append(result, domain.CategoryTotal{Category: category, Amount: float64(cents) / 100})
+	result := make([]string, 0, len(seen))
+	for category := range seen {
+		result = append(result, category)
 	}
-	sort.Slice(result, func(i, j int) bool { return result[i].Category < result[j].Category })
-	return result, nil
+	sort.Strings(result)
+	return result, ctx.Err()
+}
+
+func (r *Repository) SumByCategoryForPeriod(ctx context.Context, category, from, to string) (int64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var cents int64
+	for _, tx := range r.expenses {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		if tx.Category == category && tx.Date >= from && tx.Date <= to {
+			cents += int64(math.Round(tx.Amount * 100))
+		}
+	}
+	return cents, ctx.Err()
 }
 
 func (r *Repository) WithinCategory(ctx context.Context, category string, fn func(domain.BudgetRepository, domain.ExpenseRepository) error) error {
 	r.operations.Lock()
 	defer r.operations.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return fn(r, r)
 }

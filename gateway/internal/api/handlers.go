@@ -1,11 +1,13 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"log"
 	"net/http"
+	"time"
 
 	ledger "github.com/AntonShishkin11/go_dev/ledger/domain"
 	"github.com/AntonShishkin11/go_dev/ledger/service"
@@ -16,8 +18,12 @@ type handler struct {
 }
 
 func NewHandler(svc service.Service) http.Handler {
+	return NewHandlerWithTimeout(svc, DefaultRequestTimeout)
+}
+
+func NewHandlerWithTimeout(svc service.Service, timeout time.Duration) http.Handler {
 	h := &handler{service: svc}
-	return loggingMiddleware(http.HandlerFunc(h.route))
+	return loggingMiddleware(timeoutMiddleware(http.HandlerFunc(h.route), timeout))
 }
 
 func (h *handler) route(w http.ResponseWriter, r *http.Request) {
@@ -82,8 +88,7 @@ func (h *handler) createTransaction(w http.ResponseWriter, r *http.Request) {
 func (h *handler) listTransactions(w http.ResponseWriter, r *http.Request) {
 	transactions, err := h.service.ListTransactions(r.Context())
 	if err != nil {
-		log.Println("Cannot list transactions:", err)
-		writeError(w, http.StatusInternalServerError, "internal server error")
+		writeServiceError(w, err)
 		return
 	}
 	result := make([]TransactionResponse, 0, len(transactions))
@@ -113,8 +118,7 @@ func (h *handler) createBudget(w http.ResponseWriter, r *http.Request) {
 func (h *handler) listBudgets(w http.ResponseWriter, r *http.Request) {
 	budgets, err := h.service.ListBudgets(r.Context())
 	if err != nil {
-		log.Println("Cannot list budgets:", err)
-		writeError(w, http.StatusInternalServerError, "internal server error")
+		writeServiceError(w, err)
 		return
 	}
 	result := make([]BudgetResponse, 0, len(budgets))
@@ -139,6 +143,8 @@ func (h *handler) reportSummary(w http.ResponseWriter, r *http.Request) {
 func writeServiceError(w http.ResponseWriter, err error) {
 	var invalid *ledger.ValidationError
 	switch {
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		writeError(w, http.StatusGatewayTimeout, "request timeout")
 	case errors.As(err, &invalid):
 		writeError(w, http.StatusBadRequest, invalid.Error())
 	case errors.Is(err, ledger.ErrBudgetExceeded):

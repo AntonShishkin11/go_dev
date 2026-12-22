@@ -2,8 +2,6 @@ package service
 
 import (
 	"context"
-	"fmt"
-	"log"
 	"math"
 	"time"
 
@@ -19,14 +17,26 @@ type Service interface {
 }
 
 type Ledger struct {
-	budgets  domain.BudgetRepository
-	expenses domain.ExpenseRepository
-	tx       domain.CategoryTransaction
-	cache    domain.ReportCache
+	budgets         domain.BudgetRepository
+	expenses        domain.ExpenseRepository
+	tx              domain.CategoryTransaction
+	cache           domain.ReportCache
+	reportTestDelay time.Duration
 }
 
-func New(budgets domain.BudgetRepository, expenses domain.ExpenseRepository, tx domain.CategoryTransaction, cache domain.ReportCache) *Ledger {
-	return &Ledger{budgets: budgets, expenses: expenses, tx: tx, cache: cache}
+func New(budgets domain.BudgetRepository, expenses domain.ExpenseRepository, tx domain.CategoryTransaction, cache domain.ReportCache, options ...Option) *Ledger {
+	s := &Ledger{budgets: budgets, expenses: expenses, tx: tx, cache: cache}
+	for _, option := range options {
+		option(s)
+	}
+	return s
+}
+
+type Option func(*Ledger)
+
+// WithReportTestDelay включает задержку только для демонстрации отмены.
+func WithReportTestDelay(delay time.Duration) Option {
+	return func(s *Ledger) { s.reportTestDelay = delay }
 }
 
 func (s *Ledger) SetBudget(ctx context.Context, b domain.Budget) error {
@@ -79,42 +89,6 @@ func (s *Ledger) AddTransaction(ctx context.Context, tx domain.Transaction) (dom
 
 func (s *Ledger) ListTransactions(ctx context.Context) ([]domain.Transaction, error) {
 	return s.expenses.ListTransactions(ctx)
-}
-
-func (s *Ledger) GetReportSummary(ctx context.Context, from, to string) (domain.ReportSummary, error) {
-	if err := domain.ValidateReportPeriod(from, to); err != nil {
-		return domain.ReportSummary{}, &domain.ValidationError{Err: err}
-	}
-
-	key := fmt.Sprintf("report:summary:%s:%s", from, to)
-	if s.cache != nil {
-		report, found, err := s.cache.Get(ctx, key)
-		if err == nil && found {
-			log.Println("report cache hit:", key)
-			return report, nil
-		}
-		if err != nil {
-			log.Println("Redis read error:", err)
-		}
-		log.Println("report cache miss:", key)
-	}
-
-	categories, err := s.expenses.GroupByCategory(ctx, from, to)
-	if err != nil {
-		return domain.ReportSummary{}, err
-	}
-	report := domain.ReportSummary{From: from, To: to, Categories: categories}
-	for _, item := range categories {
-		report.Total += item.Amount
-	}
-	report.Total = math.Round(report.Total*100) / 100
-
-	if s.cache != nil {
-		if err := s.cache.Set(ctx, key, report, 30*time.Second); err != nil {
-			log.Println("Redis write error:", err)
-		}
-	}
-	return report, nil
 }
 
 var _ Service = (*Ledger)(nil)

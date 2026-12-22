@@ -43,6 +43,10 @@ func databaseURL() string {
 }
 
 func New(ctx context.Context) (service.Service, func(), error) {
+	delay, err := time.ParseDuration(envDefault("REPORT_TEST_DELAY", "0s"))
+	if err != nil || delay < 0 {
+		return nil, nil, errors.New("REPORT_TEST_DELAY must be a non-negative duration")
+	}
 	db, err := sql.Open("pgx", databaseURL())
 	if err != nil {
 		return nil, nil, fmt.Errorf("open PostgreSQL: %w", err)
@@ -65,9 +69,10 @@ func New(ctx context.Context) (service.Service, func(), error) {
 		return nil, nil, errors.New("REDIS_DB must be a non-negative integer")
 	}
 	client := redis.NewClient(&redis.Options{
-		Addr: envDefault("REDIS_ADDR", "localhost:6379"),
-		Password: os.Getenv("REDIS_PASSWORD"),
-		DB: redisDB,
+		Addr:                  envDefault("REDIS_ADDR", "localhost:6379"),
+		Password:              os.Getenv("REDIS_PASSWORD"),
+		DB:                    redisDB,
+		ContextTimeoutEnabled: true,
 	})
 	if err := client.Ping(pingCtx).Err(); err != nil {
 		client.Close()
@@ -76,7 +81,7 @@ func New(ctx context.Context) (service.Service, func(), error) {
 	}
 	log.Println("Redis connected")
 
-	svc := service.New(pg.NewBudgets(db), pg.NewExpenses(db), pg.NewTransactions(db), cache.New(client))
+	svc := service.New(pg.NewBudgets(db), pg.NewExpenses(db), pg.NewTransactions(db), cache.New(client), service.WithReportTestDelay(delay))
 	closeFn := func() {
 		if err := errors.Join(client.Close(), db.Close()); err != nil {
 			log.Println("Close resources:", err)
