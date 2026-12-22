@@ -36,7 +36,7 @@ func databaseURL() string {
 	u := url.URL{
 		Scheme:   "postgres",
 		User:     url.UserPassword(envDefault("DB_USER", "postgres"), envDefault("DB_PASS", "postgres")),
-		Host:     net.JoinHostPort(envDefault("DB_HOST", "localhost"), envDefault("DB_PORT", "5432")),
+		Host:     net.JoinHostPort(envDefault("DB_HOST", "localhost"), envDefault("DB_PORT", "55432")),
 		Path:     "/" + envDefault("DB_NAME", "cashapp"),
 		RawQuery: "sslmode=disable",
 	}

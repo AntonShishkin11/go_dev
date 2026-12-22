@@ -8,7 +8,7 @@ Gateway использует импортируемую бизнес-логик�
 
 ```cmd
 docker compose up -d --wait
-set "DATABASE_URL=postgres://postgres:postgres@localhost:5432/cashapp?sslmode=disable"
+set "DATABASE_URL=postgres://postgres:postgres@localhost:55432/cashapp?sslmode=disable"
 set "REDIS_ADDR=localhost:6379"
 set "REDIS_DB=0"
 set "REDIS_PASSWORD="
@@ -24,9 +24,9 @@ go install github.com/pressly/goose/v3/cmd/goose@latest
 
 Для отката обеих миграций используется `down-to 0`. Откат удаляет таблицы и их данные, поэтому его следует выполнять только на тестовой БД при необходимости. Оба SQL-файла содержат стандартные секции Goose Up и Down.
 
-Если DATABASE_URL отсутствует, Ledger читает DB_HOST, DB_PORT, DB_USER, DB_PASS и DB_NAME (по умолчанию localhost, 5432, postgres, postgres, cashapp); SSL отключён только для локального подключения. Redis использует REDIS_ADDR, REDIS_DB и REDIS_PASSWORD. Указанные пароли предназначены только для локальной учебной среды.
+Если DATABASE_URL отсутствует, Ledger читает DB_HOST, DB_PORT, DB_USER, DB_PASS и DB_NAME (по умолчанию localhost, 55432, postgres, postgres, cashapp); SSL отключён только для локального подключения. Redis использует REDIS_ADDR, REDIS_DB и REDIS_PASSWORD. Указанные пароли предназначены только для локальной учебной среды.
 
-PostgreSQL сохраняет данные в Docker volume `postgres_data`. Redis хранит кеш отчётов 30 секунд.
+PostgreSQL доступен с хоста на порту 55432 (порт контейнера 5432). PostgreSQL сохраняет данные в Docker volume `postgres_data`. Redis хранит кеш отчётов 30 секунд.
 
 ## Запуск
 
