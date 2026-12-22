@@ -1,0 +1,10 @@
+[
+  {
+    "category": "Food",
+    "limit": 5000
+  },
+  {
+    "category": "Transport",
+    "limit": 2000
+  }
+]

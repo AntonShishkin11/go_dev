@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
+	"os"
 )
 
 type Transaction struct {
@@ -20,6 +22,19 @@ func AddTransaction(tx Transaction) error {
 		return errors.New("transaction amount must not be zero")
 	}
 
+	if budget, exists := budgets[tx.Category]; exists {
+		total := tx.Amount
+		for _, saved := range transactions {
+			if saved.Category == tx.Category {
+				total += saved.Amount
+			}
+		}
+
+		if total > budget.Limit {
+			return errors.New("budget exceeded")
+		}
+	}
+
 	tx.ID = len(transactions) + 1
 	transactions = append(transactions, tx)
 	return nil
@@ -34,15 +49,33 @@ func ListTransactions() []Transaction {
 func main() {
 	fmt.Println("Ledger service started")
 
+	file, err := os.Open("budgets.json")
+	if err != nil {
+		fmt.Println("Error opening budgets:", err)
+		return
+	}
+	defer file.Close()
+
+	if err := LoadBudgets(bufio.NewReader(file)); err != nil {
+		fmt.Println("Error loading budgets:", err)
+		return
+	}
+
+	fmt.Printf("Budgets loaded: %d\n", len(budgets))
+
 	examples := []Transaction{
 		{Amount: 1200, Category: "Food", Description: "Groceries", Date: "2026-12-20"},
 		{Amount: 350, Category: "Transport", Description: "Taxi", Date: "2026-12-21"},
+		{Amount: 3800, Category: "Food", Description: "Supermarket", Date: "2026-12-22"},
+		{Amount: 500, Category: "Food", Description: "Cafe", Date: "2026-12-22"},
 		{Amount: 2500, Category: "Entertainment", Description: "Cinema", Date: "2026-12-22"},
 	}
 
 	for _, tx := range examples {
 		if err := AddTransaction(tx); err != nil {
-			fmt.Println("Error:", err)
+			fmt.Printf("Transaction rejected (%s, %.2f): %v\n", tx.Category, tx.Amount, err)
+		} else {
+			fmt.Printf("Transaction added (%s, %.2f)\n", tx.Category, tx.Amount)
 		}
 	}
 
