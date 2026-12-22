@@ -9,8 +9,15 @@ import (
 )
 
 func main() {
-	handler := api.NewHandler(ledger.NewStore())
+	store, err := ledger.OpenPostgresStore()
+	if err != nil {
+		log.Fatal("Gateway startup failed: ", err)
+	}
+	defer store.Close()
 
+	handler := api.NewHandler(store)
 	log.Println("Gateway service started on port 8080")
-	log.Fatal(http.ListenAndServe(":8080", handler))
+	if err := http.ListenAndServe(":8080", handler); err != nil {
+		log.Println("Gateway stopped:", err)
+	}
 }

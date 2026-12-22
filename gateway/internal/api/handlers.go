@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -12,9 +13,10 @@ import (
 
 type ledgerStore interface {
 	AddTransaction(ledger.Transaction) (ledger.Transaction, error)
-	ListTransactions() []ledger.Transaction
+	ListTransactions() ([]ledger.Transaction, error)
 	SetBudget(ledger.Budget) error
-	ListBudgets() []ledger.Budget
+	ListBudgets() ([]ledger.Budget, error)
+	GetReportSummary(context.Context, string, string) (ledger.ReportSummary, error)
 }
 
 type handler struct {
@@ -55,6 +57,13 @@ func (h *handler) route(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Allow", "GET, POST")
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		}
+	case "/api/reports/summary":
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", "GET")
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		h.reportSummary(w, r)
 	default:
 		writeError(w, http.StatusNotFound, "not found")
 	}
@@ -88,7 +97,12 @@ func (h *handler) createTransaction(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) listTransactions(w http.ResponseWriter) {
-	transactions := h.store.ListTransactions()
+	transactions, err := h.store.ListTransactions()
+	if err != nil {
+		log.Println("Cannot list transactions:", err)
+		writeError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
 	result := make([]TransactionResponse, 0, len(transactions))
 	for _, tx := range transactions {
 		result = append(result, transactionResponse(tx))
@@ -119,12 +133,34 @@ func (h *handler) createBudget(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) listBudgets(w http.ResponseWriter) {
-	budgets := h.store.ListBudgets()
+	budgets, err := h.store.ListBudgets()
+	if err != nil {
+		log.Println("Cannot list budgets:", err)
+		writeError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
 	result := make([]BudgetResponse, 0, len(budgets))
 	for _, b := range budgets {
 		result = append(result, budgetResponse(b))
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+func (h *handler) reportSummary(w http.ResponseWriter, r *http.Request) {
+	from := r.URL.Query().Get("from")
+	to := r.URL.Query().Get("to")
+	if err := ledger.ValidateReportPeriod(from, to); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	report, err := h.store.GetReportSummary(r.Context(), from, to)
+	if err != nil {
+		log.Println("Cannot create report:", err)
+		writeError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
 }
 
 func readJSON(r *http.Request, target any) error {

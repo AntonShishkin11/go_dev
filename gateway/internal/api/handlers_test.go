@@ -15,7 +15,7 @@ func newTestHandler(t *testing.T) http.Handler {
 	t.Helper()
 	store := ledger.NewStore()
 	t.Cleanup(store.Reset)
-	return NewHandler(store)
+	return NewHandler(ledger.MemoryBackend{Store: store})
 }
 
 func request(t *testing.T, h http.Handler, method, path, body string, status int) *httptest.ResponseRecorder {
@@ -189,7 +189,7 @@ func TestRoutes(t *testing.T) {
 
 // Подменяем хранилище, чтобы воспроизвести неожиданную внутреннюю ошибку.
 type failingStore struct {
-	*ledger.Store
+	ledger.MemoryBackend
 }
 
 func (s failingStore) AddTransaction(ledger.Transaction) (ledger.Transaction, error) {
@@ -203,7 +203,7 @@ func (s failingStore) SetBudget(ledger.Budget) error {
 func TestInternalErrors(t *testing.T) {
 	store := ledger.NewStore()
 	t.Cleanup(store.Reset)
-	h := NewHandler(failingStore{Store: store})
+	h := NewHandler(failingStore{MemoryBackend: ledger.MemoryBackend{Store: store}})
 
 	t.Run("transaction", func(t *testing.T) {
 		w := request(t, h, "POST", "/api/transactions", `{"amount":100,"category":"Food"}`, http.StatusInternalServerError)
@@ -213,4 +213,21 @@ func TestInternalErrors(t *testing.T) {
 		w := request(t, h, "POST", "/api/budgets", `{"category":"Food","limit":1000}`, http.StatusInternalServerError)
 		checkError(t, w, "internal server error")
 	})
+}
+
+func TestReportSummary(t *testing.T) {
+	h := newTestHandler(t)
+	request(t, h, "POST", "/api/transactions", `{"amount":700,"category":"Food","date":"2026-12-22"}`, http.StatusCreated)
+	request(t, h, "POST", "/api/transactions", `{"amount":200,"category":"Food","date":"2026-12-21"}`, http.StatusCreated)
+	request(t, h, "POST", "/api/transactions", `{"amount":100,"category":"Transport","date":"2026-12-22"}`, http.StatusCreated)
+	request(t, h, "POST", "/api/transactions", `{"amount":999,"category":"Food","date":"2026-12-01"}`, http.StatusCreated)
+
+	w := request(t, h, "GET", "/api/reports/summary?from=2026-12-20&to=2026-12-22", "", http.StatusOK)
+	var report ledger.ReportSummary
+	if err := json.Unmarshal(w.Body.Bytes(), &report); err != nil || report.Total != 1000 || len(report.Categories) != 2 || report.Categories[0].Amount != 900 {
+		t.Fatalf("incorrect report: %s", w.Body.String())
+	}
+
+	w = request(t, h, "GET", "/api/reports/summary?from=bad&to=2026-12-22", "", http.StatusBadRequest)
+	checkError(t, w, "from must be YYYY-MM-DD")
 }
