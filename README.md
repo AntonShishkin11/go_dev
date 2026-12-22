@@ -203,7 +203,7 @@ Ledger теперь хранит расходы и бюджеты в PostgreSQL.
 Из корня репозитория запустить Docker Desktop и выполнить:
 
 ```cmd
-docker compose up -d --wait
+docker compose up -d --wait db redis
 set "DATABASE_URL=postgres://postgres:postgres@localhost:55432/cashapp?sslmode=disable"
 set "REDIS_ADDR=localhost:6379"
 set "REDIS_DB=0"
@@ -260,8 +260,8 @@ curl.exe -i "http://localhost:8080/api/reports/summary?from=2026-12-01&to=2026-1
 Проверка содержимого таблиц из корня репозитория:
 
 ```cmd
-docker compose exec postgres psql -U postgres -d cashapp -c "SELECT * FROM budgets;"
-docker compose exec postgres psql -U postgres -d cashapp -c "SELECT * FROM expenses;"
+docker compose exec db psql -U postgres -d cashapp -c "SELECT * FROM budgets;"
+docker compose exec db psql -U postgres -d cashapp -c "SELECT * FROM expenses;"
 docker compose exec redis redis-cli TTL report:summary:2026-12-01:2026-12-31
 ```
 
@@ -407,3 +407,99 @@ go test -race ./...
 docker run --rm -v "%CD%:/src" -w /src/ledger golang:1.24 go test -race ./...
 docker run --rm -v "%CD%:/src" -w /src/gateway golang:1.24 go test -race ./...
 ```
+
+## Домашнее задание 11. Docker и инфраструктура
+
+Gateway и Ledger получили двухэтапные Dockerfile. Builder использует `golang:1.24-alpine`, сначала скачивает зависимости, затем собирает бинарный файл с `CGO_ENABLED=0`, `-trimpath`, `-ldflags="-s -w"`. Runner на `alpine:3.22` содержит только бинарник, минимальный набор системных пакетов и непривилегированного пользователя. Ledger пока остаётся библиотекой внутри Gateway: его самостоятельный образ собирается, но не запускается в Compose.
+
+В Compose три сервиса: db (PostgreSQL 16), redis и gateway. PostgreSQL использует прежний volume postgres_data и порт 55432 снаружи, Redis — порт 6379. Внутри Docker-сети адреса сервисов: db:5432, redis:6379 и gateway:8080. Gateway опубликован на localhost:8080. Он запускается после успешных healthcheck обоих зависимых сервисов; собственный healthcheck проверяет /ping через wget.
+
+### 1. Запуск инфраструктуры и миграции
+
+Все команды ниже выполняются из корня репозитория в Windows CMD. При переходе с ДЗ 10 остановите Gateway, запущенный через go run (Ctrl+C). Старый Compose-сервис postgres переименован в db. Один раз остановите прежние контейнеры, включая устаревшие, **не удаляя volume**:
+
+```cmd
+docker compose down --remove-orphans
+docker compose up -d --wait db redis
+docker compose ps
+```
+
+Примените миграции Goose после готовности PostgreSQL, до запуска Gateway:
+
+```cmd
+set "DATABASE_URL=postgres://postgres:postgres@localhost:55432/cashapp?sslmode=disable"
+"%USERPROFILE%\go\bin\goose.exe" -dir ledger/migrations postgres "%DATABASE_URL%" up
+```
+
+Если Goose ещё не установлен: `go install github.com/pressly/goose/v3/cmd/goose@latest`. Миграции уже применённой БД повторно не выполняются. Не используйте `docker compose down -v`, если необходимо сохранить данные.
+
+### 2. Сборка обоих образов
+
+```cmd
+docker build -t cashapp-ledger:local -f ledger/Dockerfile ./ledger
+docker build -t cashapp-gateway:local -f gateway/Dockerfile .
+docker image ls cashapp-ledger
+docker image ls cashapp-gateway
+```
+
+У Gateway контекст сборки — корень репозитория, а не только gateway/, потому что gateway/go.mod содержит локальный replace на ../ledger. Dockerfile расположен именно в gateway/Dockerfile. У Ledger контекст — ./ledger.
+
+### 3. Проверка отдельного Docker-контейнера (без Compose Gateway)
+
+Контейнеры db и redis должны работать. Для каталога go_dev Compose создаёт сеть go_dev_default. Если каталог называется иначе, имя сети можно уточнить командой docker network ls.
+
+```cmd
+docker run --rm -d --name cashapp-gateway-test --network go_dev_default -p 127.0.0.1:8080:8080 -e "DATABASE_URL=postgres://postgres:postgres@db:5432/cashapp?sslmode=disable" -e "REDIS_ADDR=redis:6379" cashapp-gateway:local
+docker logs cashapp-gateway-test
+curl.exe -i http://localhost:8080/ping
+docker stop cashapp-gateway-test
+```
+
+Ожидается HTTP 200 и JSON-строка "pong". Остановите отдельный контейнер до запуска Compose Gateway, иначе порт 8080 будет занят.
+
+### 4. Запуск Gateway через Compose
+
+```cmd
+docker compose up -d --build --wait gateway
+docker compose ps
+docker compose logs gateway
+docker compose exec gateway wget -qO- http://127.0.0.1:8080/ping
+curl.exe -i http://localhost:8080/ping
+```
+
+Все три контейнера должны стать healthy. Для тестирования API можно использовать приложение, как и в предыдущих заданиях.
+
+### 5. Быстрая проверка API
+
+Пример с новой категорией DockerDemo11:
+
+```cmd
+curl.exe -i -X POST http://localhost:8080/api/budgets -H "Content-Type: application/json" -d "{\"category\":\"DockerDemo11\",\"limit\":1000}"
+curl.exe -i http://localhost:8080/api/budgets
+curl.exe -i -X POST http://localhost:8080/api/transactions -H "Content-Type: application/json" -d "{\"amount\":300,\"category\":\"DockerDemo11\",\"description\":\"Docker test\",\"date\":\"2026-12-22\"}"
+curl.exe -i http://localhost:8080/api/transactions
+curl.exe -i "http://localhost:8080/api/reports/summary?from=2026-12-01&to=2026-12-31"
+curl.exe -i -X POST "http://localhost:8080/api/transactions/bulk?workers=4" -H "Content-Type: application/json" -d "[{\"amount\":100,\"category\":\"DockerDemo11\",\"date\":\"2026-12-22\"},{\"amount\":-1,\"category\":\"DockerDemo11\"},{\"amount\":2000,\"category\":\"DockerDemo11\"}]"
+```
+
+Ожидаются 201 на одиночных POST, 200 на GET и 200 с accepted=1, rejected=2 на bulk при первом запуске с чистой категорией. Отчёт зависит от сохранённых данных; кеш Redis действует до 30 секунд.
+
+### 6. Переменные окружения и остановка
+
+| Переменная | Значение в Compose |
+| --- | --- |
+| DATABASE_URL | postgres://postgres:postgres@db:5432/cashapp?sslmode=disable |
+| REDIS_ADDR | redis:6379 |
+| REDIS_DB | 0 |
+| REDIS_PASSWORD | пустая строка |
+| REQUEST_TIMEOUT | 2s по умолчанию |
+| REPORT_TEST_DELAY | 0s по умолчанию |
+| POSTGRES_USER / POSTGRES_PASSWORD / POSTGRES_DB | postgres / postgres / cashapp |
+
+Учебные учётные данные не предназначены для production. Для подключения с хоста используется localhost:55432, а из контейнера — db:5432. Если требуется сменить таймаут для ДЗ 9, переменные REQUEST_TIMEOUT и REPORT_TEST_DELAY передаются в Compose из окружения при пересоздании контейнера.
+
+```cmd
+docker compose stop
+```
+
+Повторный запуск после остановки: `docker compose up -d --wait db redis`, затем при актуальной схеме `docker compose up -d --wait gateway`. Удалить контейнеры и сеть, оставив данные PostgreSQL: `docker compose down`.

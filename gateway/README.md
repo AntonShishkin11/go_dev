@@ -7,7 +7,7 @@ Gateway использует импортируемую бизнес-логик�
 Из корня репозитория запустить Docker Desktop и выполнить:
 
 ```cmd
-docker compose up -d --wait
+docker compose up -d --wait db redis
 set "DATABASE_URL=postgres://postgres:postgres@localhost:55432/cashapp?sslmode=disable"
 set "REDIS_ADDR=localhost:6379"
 set "REDIS_DB=0"
@@ -64,8 +64,8 @@ curl.exe -i "http://localhost:8080/api/reports/summary?from=2026-12-01&to=2026-1
 Проверка содержимого таблиц из корня репозитория:
 
 ```cmd
-docker compose exec postgres psql -U postgres -d cashapp -c "SELECT * FROM budgets;"
-docker compose exec postgres psql -U postgres -d cashapp -c "SELECT * FROM expenses;"
+docker compose exec db psql -U postgres -d cashapp -c "SELECT * FROM budgets;"
+docker compose exec db psql -U postgres -d cashapp -c "SELECT * FROM expenses;"
 docker compose exec redis redis-cli TTL report:summary:2026-12-01:2026-12-31
 ```
 
@@ -168,3 +168,22 @@ go test -race ./...
 ```
 
 При недоступности C-компилятора см. инструкцию запуска через Docker в корневом README.
+
+## ДЗ 11: Docker
+
+Многоэтапная сборка Gateway использует golang:1.24-alpine и alpine:3.22; финальный образ запускается от непривилегированного пользователя. Из корня репозитория:
+
+```cmd
+docker build -t cashapp-gateway:local -f gateway/Dockerfile .
+```
+
+Контекст сборки — корень, поскольку Gateway импортирует Ledger через локальный replace. Сначала запустите db и redis, примените миграции Goose (см. корневой README), затем:
+
+```cmd
+docker compose up -d --build --wait gateway
+docker compose ps
+docker compose exec gateway wget -qO- http://127.0.0.1:8080/ping
+curl.exe -i http://localhost:8080/ping
+```
+
+Внутри сети Gateway обращается к db:5432 и redis:6379; с хоста API доступен на localhost:8080. Для проверки отдельного контейнера docker run и остальных API-ручек см. ДЗ 11 в корневом README. Остановка: docker compose stop.

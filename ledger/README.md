@@ -7,7 +7,7 @@ Ledger хранит бюджеты и транзакции в PostgreSQL, а а�
 Из корня репозитория запустить Docker Desktop и выполнить:
 
 ```cmd
-docker compose up -d --wait
+docker compose up -d --wait db redis
 set "DATABASE_URL=postgres://postgres:postgres@localhost:55432/cashapp?sslmode=disable"
 set "REDIS_ADDR=localhost:6379"
 set "REDIS_DB=0"
@@ -64,8 +64,8 @@ curl.exe -i "http://localhost:8080/api/reports/summary?from=2026-12-01&to=2026-1
 Проверка содержимого таблиц из корня репозитория:
 
 ```cmd
-docker compose exec postgres psql -U postgres -d cashapp -c "SELECT * FROM budgets;"
-docker compose exec postgres psql -U postgres -d cashapp -c "SELECT * FROM expenses;"
+docker compose exec db psql -U postgres -d cashapp -c "SELECT * FROM budgets;"
+docker compose exec db psql -U postgres -d cashapp -c "SELECT * FROM expenses;"
 docker compose exec redis redis-cli TTL report:summary:2026-12-01:2026-12-31
 ```
 
@@ -131,3 +131,14 @@ go test -race ./...
 ```
 
 Проверяются обработка смешанного набора, сохранение лимита при конкурентных операциях, параллельный запуск воркеров, отмена и завершение пула. Пример HTTP-запроса и запуск race-тестов в Docker приведены в корневом README.
+
+## ДЗ 11: Docker
+
+Ledger имеет отдельный multi-stage Dockerfile: сборка Go в builder, лёгкий Alpine runner с бинарником и непривилегированным пользователем. Из корня репозитория:
+
+```cmd
+docker build -t cashapp-ledger:local -f ledger/Dockerfile ./ledger
+docker image ls cashapp-ledger
+```
+
+Ledger пока не запускается отдельным контейнером в Compose: Gateway импортирует его как Go-библиотеку. Самостоятельный бинарник Ledger выводит количество бюджетов и расходов после подключения к PostgreSQL и Redis. Для запуска инфраструктуры и применения миграций см. ДЗ 11 в корневом README. Сервис PostgreSQL теперь называется db, прежний volume postgres_data и порт 55432 сохранены.

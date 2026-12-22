@@ -1,0 +1,8 @@
+.git
+.idea
+.vscode
+cover.out
+cover.html
+*.exe
+.env
+.env.*
