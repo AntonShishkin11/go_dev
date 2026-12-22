@@ -14,8 +14,12 @@ type Budget struct {
 
 var budgets = map[string]Budget{}
 
-func SetBudget(b Budget) {
+func SetBudget(b Budget) error {
+	if err := b.Validate(); err != nil {
+		return err
+	}
 	budgets[b.Category] = b
+	return nil
 }
 
 func LoadBudgets(r io.Reader) error {
@@ -32,8 +36,17 @@ func LoadBudgets(r io.Reader) error {
 		return errors.New("budgets JSON must be an array")
 	}
 
+	// Проверяем весь список до изменения хранилища.
+	for i, b := range loaded {
+		if err := b.Validate(); err != nil {
+			return fmt.Errorf("invalid budget %d: %w", i+1, err)
+		}
+	}
+
 	for _, b := range loaded {
-		SetBudget(b)
+		if err := SetBudget(b); err != nil {
+			return err
+		}
 	}
 
 	return nil

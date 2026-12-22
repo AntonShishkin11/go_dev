@@ -18,8 +18,8 @@ type Transaction struct {
 var transactions = []Transaction{}
 
 func AddTransaction(tx Transaction) error {
-	if tx.Amount == 0 {
-		return errors.New("transaction amount must not be zero")
+	if err := tx.Validate(); err != nil {
+		return err
 	}
 
 	if budget, exists := budgets[tx.Category]; exists {
@@ -62,6 +62,21 @@ func main() {
 	}
 
 	fmt.Printf("Budgets loaded: %d\n", len(budgets))
+
+	checks := []Validatable{
+		Transaction{Amount: 100, Category: "Food"},
+		Transaction{Amount: -100, Category: "Food"},
+		Budget{Category: "Food", Limit: 5000},
+		Budget{Category: "Food", Limit: 0},
+	}
+
+	for _, v := range checks {
+		if err := CheckValid(v); err != nil {
+			fmt.Printf("Validation failed (%T): %v\n", v, err)
+		} else {
+			fmt.Printf("Validation passed (%T)\n", v)
+		}
+	}
 
 	examples := []Transaction{
 		{Amount: 1200, Category: "Food", Description: "Groceries", Date: "2026-12-20"},

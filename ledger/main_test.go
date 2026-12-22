@@ -38,7 +38,9 @@ func TestBudgetLimit(t *testing.T) {
 	transactions = []Transaction{}
 	budgets = map[string]Budget{}
 
-	SetBudget(Budget{Category: "Food", Limit: 5000})
+	if err := SetBudget(Budget{Category: "Food", Limit: 5000}); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := AddTransaction(Transaction{Amount: 3000, Category: "Food"}); err != nil {
 		t.Fatal(err)
@@ -57,7 +59,9 @@ func TestBudgetLimit(t *testing.T) {
 		t.Fatalf("category without a budget must be accepted: %v", err)
 	}
 
-	SetBudget(Budget{Category: "Food", Limit: 6000})
+	if err := SetBudget(Budget{Category: "Food", Limit: 6000}); err != nil {
+		t.Fatal(err)
+	}
 	if err := AddTransaction(Transaction{Amount: 1000, Category: "Food"}); err != nil {
 		t.Fatalf("transaction must be accepted after increasing the budget: %v", err)
 	}
