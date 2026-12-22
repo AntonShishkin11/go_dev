@@ -534,6 +534,7 @@ HTTP client -> Gateway :8080 -> gRPC Ledger :50051 -> PostgreSQL
 | REDIS_HOST_PORT / REDIS_DB / REDIS_PASSWORD | 6379 / 0 / пусто | Redis |
 | LEDGER_PORT | 50051 | Порт gRPC Ledger |
 | LEDGER_ADDR | ledger:50051 | Адрес Ledger у Gateway |
+| LEDGER_CONNECT_TIMEOUT | 15s | Таймаут установления соединения при старте Gateway |
 | GATEWAY_PORT / GATEWAY_HOST_PORT | 8080 / 8080 | Внутренний и внешний HTTP-порты |
 | GATEWAY_BIND | 127.0.0.1 | Интерфейс публикации HTTP |
 | REQUEST_TIMEOUT | 2s | Таймаут каждого HTTP-запроса, передаётся по gRPC |
@@ -625,3 +626,5 @@ make build
 ```
 
 В Makefile для Gateway указан override go_package, поскольку оба модуля имеют свой локальный пакет. Сгенерированные файлы не редактируются вручную. В тестах Ledger реальный gRPC-сервер с in-memory репозиторием проверяется через bufconn; Gateway проверяет HTTP -> gRPC и статусы 400, 409, 504, 500. Старые тесты бизнес-логики и HTTP остаются. В production Gateway не импортирует приложение Ledger; общие структуры и тестовые фабрики по-прежнему используют локальный replace, поэтому контекст сборки Gateway — корень репозитория.
+
+Gateway использует прямое gRPC-соединение без HTTP-прокси. Если Ledger healthy, а Gateway не стартует, проверьте LEDGER_ADDR (ledger:50051 внутри Compose) и диагностический лог Connecting to Ledger. Таймаут старта LEDGER_CONNECT_TIMEOUT не влияет на REQUEST_TIMEOUT для обычных запросов.

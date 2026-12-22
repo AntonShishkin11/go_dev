@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -39,17 +40,23 @@ func run() error {
 	defer stop()
 
 	addr := envDefault("LEDGER_ADDR", "localhost:50051")
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	connectTimeout, err := time.ParseDuration(envDefault("LEDGER_CONNECT_TIMEOUT", "15s"))
+	if err != nil || connectTimeout <= 0 {
+		return errors.New("LEDGER_CONNECT_TIMEOUT must be a positive duration")
+	}
+	log.Printf("Connecting to Ledger at %s (timeout %s)", addr, connectTimeout)
+	// Ledger находится в приватной Docker-сети; HTTP-прокси здесь не нужен.
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithNoProxy())
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
 	client := ledgerclient.New(conn)
-	startup, cancel := context.WithTimeout(ctx, 5*time.Second)
+	startup, cancel := context.WithTimeout(ctx, connectTimeout)
 	err = client.Ready(startup)
 	cancel()
 	if err != nil {
-		return err
+		return fmt.Errorf("connect to Ledger at %s: %w", addr, err)
 	}
 	log.Printf("Connected to Ledger at %s", addr)
 	port := envDefault("GATEWAY_PORT", "8080")
