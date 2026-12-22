@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +10,13 @@ import (
 
 	ledger "github.com/AntonShishkin11/go_dev/ledger/core"
 )
+
+func newTestHandler(t *testing.T) http.Handler {
+	t.Helper()
+	store := ledger.NewStore()
+	t.Cleanup(store.Reset)
+	return NewHandler(store)
+}
 
 func request(t *testing.T, h http.Handler, method, path, body string, status int) *httptest.ResponseRecorder {
 	t.Helper()
@@ -28,58 +36,181 @@ func request(t *testing.T, h http.Handler, method, path, body string, status int
 	return w
 }
 
-func TestPing(t *testing.T) {
-	h := NewHandler(ledger.NewStore())
-	w := request(t, h, "GET", "/ping", "", http.StatusOK)
-	if strings.TrimSpace(w.Body.String()) != `"pong"` {
-		t.Fatal("expected JSON pong")
+func checkError(t *testing.T, w *httptest.ResponseRecorder, want string) {
+	t.Helper()
+	var response map[string]string
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if len(response) != 1 || response["error"] == "" {
+		t.Fatalf("expected JSON error object, got %s", w.Body.String())
+	}
+	if want != "" && response["error"] != want {
+		t.Fatalf("expected error %q, got %q", want, response["error"])
 	}
 }
 
-func TestAPI(t *testing.T) {
-	h := NewHandler(ledger.NewStore())
+func TestBudgets(t *testing.T) {
+	t.Run("ok", func(t *testing.T) {
+		h := newTestHandler(t)
+		w := request(t, h, "GET", "/api/budgets", "", http.StatusOK)
+		if strings.TrimSpace(w.Body.String()) != "[]" {
+			t.Fatal("expected an empty budget array")
+		}
 
-	w := request(t, h, "GET", "/api/transactions", "", http.StatusOK)
-	if strings.TrimSpace(w.Body.String()) != "[]" {
-		t.Fatal("expected an empty array")
+		w = request(t, h, "POST", "/api/budgets", `{"category":"Food","limit":5000}`, http.StatusCreated)
+		want := BudgetResponse{Category: "Food", Limit: 5000}
+		var created BudgetResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil || created != want {
+			t.Fatalf("incorrect created budget: %s", w.Body.String())
+		}
+
+		w = request(t, h, "GET", "/api/budgets", "", http.StatusOK)
+		var list []BudgetResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || len(list) != 1 || list[0] != want {
+			t.Fatalf("incorrect budget list: %s", w.Body.String())
+		}
+
+		request(t, h, "POST", "/api/budgets", `{"category":"Food","limit":6000}`, http.StatusCreated)
+		w = request(t, h, "GET", "/api/budgets", "", http.StatusOK)
+		if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || len(list) != 1 || list[0].Limit != 6000 {
+			t.Fatalf("incorrect updated budget: %s", w.Body.String())
+		}
+	})
+
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"zero_limit", `{"category":"Food","limit":0}`},
+		{"negative_limit", `{"category":"Food","limit":-1}`},
+		{"empty_category", `{"category":"","limit":5000}`},
+		{"bad_json", `{"limit":`},
+		{"extra_json", `{"category":"Food","limit":5000} {}`},
 	}
-	w = request(t, h, "GET", "/api/budgets", "", http.StatusOK)
-	if strings.TrimSpace(w.Body.String()) != "[]" {
-		t.Fatal("expected an empty budget array")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHandler(t)
+			w := request(t, h, "POST", "/api/budgets", tc.body, http.StatusBadRequest)
+			checkError(t, w, "")
+			w = request(t, h, "GET", "/api/budgets", "", http.StatusOK)
+			if strings.TrimSpace(w.Body.String()) != "[]" {
+				t.Fatal("invalid budget was saved")
+			}
+		})
 	}
+}
 
-	request(t, h, "POST", "/api/budgets", `{"category":"Food","limit":0}`, http.StatusBadRequest)
-	request(t, h, "POST", "/api/budgets", `{"category":"Food","limit":5000}`, http.StatusCreated)
-	request(t, h, "POST", "/api/budgets", `{"category":"Food","limit":1000}`, http.StatusCreated)
+func TestTransactions(t *testing.T) {
+	const validTX = `{"amount":700,"category":"Food","description":"Lunch","date":"2026-12-22"}`
 
-	w = request(t, h, "GET", "/api/budgets", "", http.StatusOK)
-	var budgets []BudgetResponse
-	if err := json.Unmarshal(w.Body.Bytes(), &budgets); err != nil || len(budgets) != 1 || budgets[0].Limit != 1000 {
-		t.Fatalf("incorrect budgets: %s", w.Body.String())
+	t.Run("ok", func(t *testing.T) {
+		h := newTestHandler(t)
+		request(t, h, "POST", "/api/budgets", `{"category":"Food","limit":1000}`, http.StatusCreated)
+		w := request(t, h, "GET", "/api/transactions", "", http.StatusOK)
+		if strings.TrimSpace(w.Body.String()) != "[]" {
+			t.Fatal("expected an empty transaction array")
+		}
+
+		w = request(t, h, "POST", "/api/transactions", validTX, http.StatusCreated)
+		want := TransactionResponse{ID: 1, Amount: 700, Category: "Food", Description: "Lunch", Date: "2026-12-22"}
+		var created TransactionResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil || created != want {
+			t.Fatalf("incorrect created transaction: %s", w.Body.String())
+		}
+
+		w = request(t, h, "GET", "/api/transactions", "", http.StatusOK)
+		var list []TransactionResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || len(list) != 1 || list[0] != want {
+			t.Fatalf("incorrect transaction list: %s", w.Body.String())
+		}
+	})
+
+	t.Run("exceeded", func(t *testing.T) {
+		h := newTestHandler(t)
+		request(t, h, "POST", "/api/budgets", `{"category":"Food","limit":1000}`, http.StatusCreated)
+		request(t, h, "POST", "/api/transactions", validTX, http.StatusCreated)
+		w := request(t, h, "POST", "/api/transactions", `{"amount":400,"category":"Food"}`, http.StatusConflict)
+		checkError(t, w, "budget exceeded")
+
+		w = request(t, h, "GET", "/api/transactions", "", http.StatusOK)
+		var list []TransactionResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || len(list) != 1 || list[0].Amount != 700 {
+			t.Fatalf("rejected transaction changed the list: %s", w.Body.String())
+		}
+	})
+
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"bad_json", `{"amount":`},
+		{"zero_amount", `{"amount":0,"category":"Food"}`},
+		{"negative_amount", `{"amount":-10,"category":"Food"}`},
+		{"empty_category", `{"amount":100,"category":""}`},
+		{"unknown_field", `{"amount":100,"category":"Food","unexpected":true}`},
+		{"extra_json", `{"amount":100,"category":"Food"} {}`},
 	}
-
-	request(t, h, "POST", "/api/transactions", `{"amount":-1,"category":"Food"}`, http.StatusBadRequest)
-	request(t, h, "POST", "/api/transactions", `{"amount":`, http.StatusBadRequest)
-	request(t, h, "POST", "/api/transactions", `{"amount":100,"category":""}`, http.StatusBadRequest)
-
-	w = request(t, h, "POST", "/api/transactions", `{"amount":700,"category":"Food","description":"Lunch","date":"2026-12-22"}`, http.StatusCreated)
-	var tx TransactionResponse
-	if err := json.Unmarshal(w.Body.Bytes(), &tx); err != nil || tx.ID != 1 || tx.Amount != 700 || tx.Description != "Lunch" {
-		t.Fatalf("incorrect transaction: %s", w.Body.String())
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHandler(t)
+			w := request(t, h, "POST", "/api/transactions", tc.body, http.StatusBadRequest)
+			checkError(t, w, "")
+			w = request(t, h, "GET", "/api/transactions", "", http.StatusOK)
+			if strings.TrimSpace(w.Body.String()) != "[]" {
+				t.Fatal("invalid transaction was saved")
+			}
+		})
 	}
+}
 
-	w = request(t, h, "POST", "/api/transactions", `{"amount":400,"category":"Food"}`, http.StatusConflict)
-	var problem map[string]string
-	if err := json.Unmarshal(w.Body.Bytes(), &problem); err != nil || problem["error"] != "budget exceeded" {
-		t.Fatalf("incorrect error response: %s", w.Body.String())
+func TestRoutes(t *testing.T) {
+	t.Run("ping", func(t *testing.T) {
+		h := newTestHandler(t)
+		w := request(t, h, "GET", "/ping", "", http.StatusOK)
+		if strings.TrimSpace(w.Body.String()) != `"pong"` {
+			t.Fatal("expected JSON pong")
+		}
+	})
+	for _, path := range []string{"/ping", "/api/budgets", "/api/transactions"} {
+		t.Run("method_not_allowed"+path, func(t *testing.T) {
+			w := request(t, newTestHandler(t), "DELETE", path, "", http.StatusMethodNotAllowed)
+			checkError(t, w, "method not allowed")
+			if w.Header().Get("Allow") == "" {
+				t.Fatal("expected Allow header")
+			}
+		})
 	}
+	t.Run("not_found", func(t *testing.T) {
+		w := request(t, newTestHandler(t), "GET", "/api/unknown", "", http.StatusNotFound)
+		checkError(t, w, "not found")
+	})
+}
 
-	w = request(t, h, "GET", "/api/transactions", "", http.StatusOK)
-	var list []TransactionResponse
-	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || len(list) != 1 || list[0].ID != 1 {
-		t.Fatalf("incorrect transaction list: %s", w.Body.String())
-	}
+// Подменяем хранилище, чтобы воспроизвести неожиданную внутреннюю ошибку.
+type failingStore struct {
+	*ledger.Store
+}
 
-	request(t, h, "DELETE", "/api/transactions", "", http.StatusMethodNotAllowed)
-	request(t, h, "GET", "/api/unknown", "", http.StatusNotFound)
+func (s failingStore) AddTransaction(ledger.Transaction) (ledger.Transaction, error) {
+	return ledger.Transaction{}, errors.New("storage unavailable")
+}
+
+func (s failingStore) SetBudget(ledger.Budget) error {
+	return errors.New("storage unavailable")
+}
+
+func TestInternalErrors(t *testing.T) {
+	store := ledger.NewStore()
+	t.Cleanup(store.Reset)
+	h := NewHandler(failingStore{Store: store})
+
+	t.Run("transaction", func(t *testing.T) {
+		w := request(t, h, "POST", "/api/transactions", `{"amount":100,"category":"Food"}`, http.StatusInternalServerError)
+		checkError(t, w, "internal server error")
+	})
+	t.Run("budget", func(t *testing.T) {
+		w := request(t, h, "POST", "/api/budgets", `{"category":"Food","limit":1000}`, http.StatusInternalServerError)
+		checkError(t, w, "internal server error")
+	})
 }

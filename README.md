@@ -154,3 +154,33 @@ curl.exe -i http://localhost:8080/api/transactions
 Второй расход Food отклоняется с 409 (700 + 400 > 1000), отрицательная сумма — с 400, а GET возвращает только одну сохранённую транзакцию. Middleware записывает метод, путь и длительность каждого запроса в консоль Gateway.
 
 Бизнес-логика перенесена в импортируемый пакет, поскольку Go не позволяет импортировать package main. Хранилище теперь представлено структурой Store; операции защищены mutex, поскольку HTTP-запросы могут выполняться одновременно. AddTransaction возвращает созданную транзакцию с назначенным ID и ошибку. Тесты Ledger сохранены в пакете core; запустить их можно из папки ledger командой `go test ./...`.
+
+## Домашнее задание 6. Тестирование
+
+Unit-тесты размещены в `ledger/core/ledger_test.go`, `validation_test.go` и `budget_test.go`. Отдельные таблицы тестов проверяют Transaction.Validate и Budget.Validate, включая нулевые и отрицательные значения, пустую категорию. Для независимых проверок используются `t.Run` и `t.Parallel`.
+
+`Store.Reset()` очищает транзакции и бюджеты. Каждый сценарий использует собственное хранилище и регистрирует его очистку через `t.Cleanup`. Проверяется накопительный лимит бюджета и отсутствие отклонённой транзакции в списке.
+
+Интеграционные тесты в `gateway/internal/api/handlers_test.go` используют `httptest.NewRequest` и `httptest.NewRecorder` с реальным роутером и Ledger. Проверяются ответы 200, 201, 400, 409, 404, 405 и 500, JSON и Content-Type. Для 500 используется подмена хранилища, возвращающая внутреннюю ошибку.
+
+### Запуск тестов и покрытие
+
+Из корня репозитория:
+
+```bash
+cd ledger
+go test ./... -v -cover -coverprofile=cover.out
+go tool cover -func=cover.out
+go tool cover -html=cover.out -o cover.html
+
+cd ../gateway
+go test ./... -v -cover -coverprofile=cover.out
+go tool cover -func=cover.out
+go tool cover -html=cover.out -o cover.html
+```
+
+Отчёты cover.out и cover.html создаются отдельно в папках ledger и gateway. HTML-отчёт можно открыть в браузере.
+
+### Результаты покрытия
+
+Фактические проценты будут добавлены после запуска тестов и получения результатов `go tool cover -func=cover.out`. Для учебных входных точек main.go и пакетов бизнес-логики/HTTP покрытие выводится отдельно.

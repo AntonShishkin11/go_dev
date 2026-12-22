@@ -8,7 +8,7 @@ import (
 )
 
 func TestLoadBudgets(t *testing.T) {
-	store := NewStore()
+	store := newTestStore(t)
 
 	data := `[{"category":"Food","limit":5000},{"category":"Transport","limit":2000}]`
 	if err := store.LoadBudgets(strings.NewReader(data)); err != nil {
@@ -29,7 +29,7 @@ func TestLoadBudgets(t *testing.T) {
 }
 
 func TestLoadBudgetsInvalidJSON(t *testing.T) {
-	store := NewStore()
+	store := newTestStore(t)
 	if err := store.SetBudget(Budget{Category: "Food", Limit: 5000}); err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestLoadBudgetsInvalidJSON(t *testing.T) {
 }
 
 func TestLoadBudgetsReadError(t *testing.T) {
-	store := NewStore()
+	store := newTestStore(t)
 	readErr := errors.New("read error")
 	if err := store.LoadBudgets(iotest.ErrReader(readErr)); !errors.Is(err, readErr) {
 		t.Fatalf("expected wrapped read error, got %v", err)
@@ -54,7 +54,7 @@ func TestLoadBudgetsReadError(t *testing.T) {
 }
 
 func TestLoadBudgetsInvalidData(t *testing.T) {
-	store := NewStore()
+	store := newTestStore(t)
 	if err := store.SetBudget(Budget{Category: "Food", Limit: 5000}); err != nil {
 		t.Fatal(err)
 	}

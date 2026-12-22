@@ -10,11 +10,18 @@ import (
 	ledger "github.com/AntonShishkin11/go_dev/ledger/core"
 )
 
-type handler struct {
-	store *ledger.Store
+type ledgerStore interface {
+	AddTransaction(ledger.Transaction) (ledger.Transaction, error)
+	ListTransactions() []ledger.Transaction
+	SetBudget(ledger.Budget) error
+	ListBudgets() []ledger.Budget
 }
 
-func NewHandler(store *ledger.Store) http.Handler {
+type handler struct {
+	store ledgerStore
+}
+
+func NewHandler(store ledgerStore) http.Handler {
 	h := &handler{store: store}
 	return loggingMiddleware(http.HandlerFunc(h.route))
 }

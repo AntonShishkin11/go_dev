@@ -93,3 +93,11 @@ func (s *Store) ListBudgets() []Budget {
 	})
 	return result
 }
+
+func (s *Store) Reset() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.transactions = []Transaction{}
+	s.budgets = map[string]Budget{}
+}
