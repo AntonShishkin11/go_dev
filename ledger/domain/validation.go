@@ -1,4 +1,4 @@
-package ledger
+package domain
 
 import (
 	"errors"
@@ -45,3 +45,19 @@ func (b Budget) Validate() error {
 func CheckValid(v Validatable) error {
 	return v.Validate()
 }
+
+func ValidateReportPeriod(from, to string) error {
+	start, err := time.Parse("2006-01-02", from)
+	if err != nil {
+		return errors.New("from must be YYYY-MM-DD")
+	}
+	end, err := time.Parse("2006-01-02", to)
+	if err != nil {
+		return errors.New("to must be YYYY-MM-DD")
+	}
+	if end.Before(start) {
+		return errors.New("from must not be after to")
+	}
+	return nil
+}
+

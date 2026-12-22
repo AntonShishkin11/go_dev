@@ -1,4 +1,4 @@
-package ledger
+package domain
 
 import (
 	"math"
@@ -79,29 +79,3 @@ func TestCheckValid(t *testing.T) {
 	}
 }
 
-func TestInvalidDataNotStored(t *testing.T) {
-	store := newTestStore(t)
-
-	if _, err := store.AddTransaction(Transaction{Amount: -100, Category: "Food"}); err == nil {
-		t.Fatal("expected an error for a negative amount")
-	}
-	if _, err := store.AddTransaction(Transaction{Amount: 100}); err == nil {
-		t.Fatal("expected an error for an empty transaction category")
-	}
-	if len(store.ListTransactions()) != 0 {
-		t.Fatal("invalid transactions must not be stored")
-	}
-
-	if err := store.SetBudget(Budget{Category: "Food", Limit: 5000}); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SetBudget(Budget{Category: "Food", Limit: 0}); err == nil {
-		t.Fatal("expected an error for a zero budget limit")
-	}
-	if err := store.SetBudget(Budget{Limit: 100}); err == nil {
-		t.Fatal("expected an error for an empty budget category")
-	}
-	if len(store.budgets) != 1 || store.budgets["Food"].Limit != 5000 {
-		t.Fatal("invalid budgets must not be stored")
-	}
-}

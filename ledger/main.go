@@ -1,23 +1,25 @@
 package main
 
 import (
+	"context"
 	"log"
 
-	ledger "github.com/AntonShishkin11/go_dev/ledger/core"
+	"github.com/AntonShishkin11/go_dev/ledger/app"
 )
 
 func main() {
-	store, err := ledger.OpenPostgresStore()
+	ctx := context.Background()
+	svc, closeFn, err := app.New(ctx)
 	if err != nil {
 		log.Fatal("Ledger startup failed: ", err)
 	}
-	defer store.Close()
+	defer closeFn()
 
-	budgets, err := store.ListBudgets()
+	budgets, err := svc.ListBudgets(ctx)
 	if err != nil {
 		log.Fatal("Cannot read budgets (apply Goose migrations): ", err)
 	}
-	transactions, err := store.ListTransactions()
+	transactions, err := svc.ListTransactions(ctx)
 	if err != nil {
 		log.Fatal("Cannot read transactions: ", err)
 	}

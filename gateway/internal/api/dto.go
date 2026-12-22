@@ -1,6 +1,6 @@
 package api
 
-import ledger "github.com/AntonShishkin11/go_dev/ledger/core"
+import ledger "github.com/AntonShishkin11/go_dev/ledger/domain"
 
 type CreateTransactionRequest struct {
 	Amount      float64 `json:"amount"`

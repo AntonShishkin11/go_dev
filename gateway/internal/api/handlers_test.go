@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -8,14 +9,16 @@ import (
 	"strings"
 	"testing"
 
-	ledger "github.com/AntonShishkin11/go_dev/ledger/core"
+	ledger "github.com/AntonShishkin11/go_dev/ledger/domain"
+	"github.com/AntonShishkin11/go_dev/ledger/app"
+	"github.com/AntonShishkin11/go_dev/ledger/service"
 )
 
 func newTestHandler(t *testing.T) http.Handler {
 	t.Helper()
-	store := ledger.NewStore()
-	t.Cleanup(store.Reset)
-	return NewHandler(ledger.MemoryBackend{Store: store})
+	svc, closeFn := app.NewMemory()
+	t.Cleanup(closeFn)
+	return NewHandler(svc)
 }
 
 func request(t *testing.T, h http.Handler, method, path, body string, status int) *httptest.ResponseRecorder {
@@ -189,21 +192,21 @@ func TestRoutes(t *testing.T) {
 
 // Подменяем хранилище, чтобы воспроизвести неожиданную внутреннюю ошибку.
 type failingStore struct {
-	ledger.MemoryBackend
+	service.Service
 }
 
-func (s failingStore) AddTransaction(ledger.Transaction) (ledger.Transaction, error) {
+func (s failingStore) AddTransaction(context.Context, ledger.Transaction) (ledger.Transaction, error) {
 	return ledger.Transaction{}, errors.New("storage unavailable")
 }
 
-func (s failingStore) SetBudget(ledger.Budget) error {
+func (s failingStore) SetBudget(context.Context, ledger.Budget) error {
 	return errors.New("storage unavailable")
 }
 
 func TestInternalErrors(t *testing.T) {
-	store := ledger.NewStore()
-	t.Cleanup(store.Reset)
-	h := NewHandler(failingStore{MemoryBackend: ledger.MemoryBackend{Store: store}})
+	svc, closeFn := app.NewMemory()
+	t.Cleanup(closeFn)
+	h := NewHandler(failingStore{Service: svc})
 
 	t.Run("transaction", func(t *testing.T) {
 		w := request(t, h, "POST", "/api/transactions", `{"amount":100,"category":"Food"}`, http.StatusInternalServerError)
